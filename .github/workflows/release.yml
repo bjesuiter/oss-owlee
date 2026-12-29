@@ -32,16 +32,52 @@ jobs:
           [[ "$(git log -1 --format=%s)" == "chore(release): $version" ]]
           git rev-list --first-parent origin/fork-main | grep -Fx "$GITHUB_SHA"
 
-  # ci builds and uploads the static binaries (owlee-<arch>-linux), which the
-  # image and the release use, so they do not compile again.
-  ci:
+  static:
     needs: verify
-    name: ci
-    uses: ./.github/workflows/ci.yml
+    name: static release build (${{ matrix.arch }})
+    strategy:
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-24.04
+          - arch: aarch64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.4.5
+      # The binary embeds the UI.
+      - name: Frontend build
+        run: cd apps/web && bun install --frozen-lockfile && bun run build
+      - name: Verify release license notices
+        if: matrix.arch == 'x86_64'
+        run: |
+          scripts/third-party-licenses.sh
+          git diff --exit-code -- THIRD_PARTY_LICENSES
+      - name: Build static binary
+        run: |
+          CGO_ENABLED=0 go build -trimpath \
+            -ldflags="-s -w" \
+            -o owlee-${{ matrix.arch }}-linux ./cmd/owlee
+      - name: Smoke-run the binary
+        run: |
+          ./owlee-${{ matrix.arch }}-linux --version
+          test "$(./owlee-${{ matrix.arch }}-linux --version)" = "owlee $(scripts/version.sh)"
+      - name: Upload binary
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: owlee-${{ matrix.arch }}-linux
+          path: owlee-${{ matrix.arch }}-linux
+          retention-days: 7
 
   build-push:
     name: build (${{ matrix.arch }})
-    needs: ci
+    needs: static
     environment: seamark
     permissions:
       contents: read

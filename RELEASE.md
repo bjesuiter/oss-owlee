@@ -2,7 +2,7 @@
 
 This fork publishes Linux ARM64 and AMD64 images to
 `seamark.cr/codemonument.com/oss-owlee`. Keep `main` aligned with upstream.
-Use `fork-main` for releases. A branch push runs CI without publishing images.
+Use `fork-main` for releases. Run tests and dependency audits locally before pushing. Branch pushes and pull requests trigger no workflows on this branch.
 The workflow on this branch ignores upstream `v*` tags and contribution tags.
 
 ## Set up publishing
@@ -50,8 +50,8 @@ and removes the local release commit and tag.
 ## What gets published
 
 1. The workflow checks the tag against the version and release commit on the
-   first-parent history of `fork-main`. CI tests the code, checks license
-   notices and builds both static binaries.
+   first-parent history of `fork-main`. It checks license notices, builds both static
+   binaries and verifies their version strings.
 2. Each native runner pushes a staging image under a commit and architecture
    tag and checks the exact digest against `/api/health/ready` with SQLite.
 3. The workflow combines the two tested digests. For `0.1.0-fork.1`, the
