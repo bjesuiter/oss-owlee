@@ -372,6 +372,14 @@ func userCommand(ctx context.Context, a *app.App, action, email string, flags in
 			return "", cliError(err)
 		}
 		auditAction, done = "user.enabled", "enabled"
+	case "link-oidc":
+		if target, err = existing(); err != nil {
+			return "", err
+		}
+		if err = accounts.LinkOIDC(ctx, a, target, flags.values["subject"]); err != nil {
+			return "", err
+		}
+		auditAction, done = "user.oidc_linked", "linked OIDC for"
 	case "set-password":
 		if target, err = existing(); err != nil {
 			return "", err

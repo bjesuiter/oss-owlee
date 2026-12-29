@@ -32,9 +32,10 @@ export function ProfilePage() {
 }
 
 export function SecurityPage() {
+  const me = useMe();
   return (
     <SettingsView title="Security">
-      <PasswordCard />
+      {me.data?.external_password ? <p>Your identity provider manages sign-in.</p> : <PasswordCard />}
     </SettingsView>
   );
 }

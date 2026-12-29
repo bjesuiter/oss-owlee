@@ -193,6 +193,7 @@ func (AppKey) GoString() string { return "[REDACTED]" }
 func (AppKey) LogValue() slog.Value { return slog.StringValue("[REDACTED]") }
 
 type Config struct {
+	OIDC         *OIDCConfig
 	Environment  EnvironmentMode
 	Bind         netip.Addr
 	Port         uint16
@@ -385,6 +386,9 @@ func ConfigFromEnv() (Config, error) {
 		return Config{}, err
 	}
 	config.Traefik = traefik
+	if err := loadOIDC(&config); err != nil {
+		return Config{}, err
+	}
 	return config, nil
 }
 

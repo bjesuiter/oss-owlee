@@ -60,6 +60,6 @@
       <Spinner />Working…{:else}{"Sign in"}{/if}
   </Button>
   <p class="text-center text-[0.8125rem]">
-    <a data-route class="auth-text-link" href="/forgot-password">Forgot password?</a>
+    {#if !demoQuery.data?.oidc_only}<a data-route class="auth-text-link" href="/forgot-password">Forgot password?</a>{/if}
   </p>
 </form>

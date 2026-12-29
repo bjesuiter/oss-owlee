@@ -1,4 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { loginOptions, ownerSetupHint, startOwnerSetup } from "@/lib/oidc";
 import { type FormEvent, type ReactNode, useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router";
 import { Logo } from "@/app/Shell";
@@ -17,6 +18,8 @@ import {
 
 export function LoginPage() {
   const meta = useQuery({ queryKey: ["meta"], queryFn: () => api<Meta>("/api/meta") });
+  const location = useLocation();
+  const login = loginOptions(meta.data, location.pathname, location.search);
   const footer = meta.data?.signup_open ? (
     <>
       Need an account? <Link className="auth-text-link" to="/register">Create one</Link>
@@ -30,7 +33,11 @@ export function LoginPage() {
       subtitle="Status pages and uptime for the coolLabs stack."
       footer={footer}
     >
-      <LoginForm />
+      {meta.isLoading && <Spinner />}
+      <ErrorText error={meta.error} />
+      {login.failed && <p role="alert">Sign-in failed. Try again or contact your administrator.</p>}
+      {login.provider && <a className="button button-highlighted w-full not-last:mb-4" href={login.start}>Sign in with {login.provider}</a>}
+      {login.password && <LoginForm />}
     </AuthShell>
   );
 }
@@ -175,6 +182,11 @@ function MissingLink({ to, label }: { to: string; label: string }) {
 
 export function SetupPage() {
   const token = useConsumedToken();
+  const meta = useQuery({ queryKey: ["meta"], queryFn: () => api<Meta>("/api/meta") });
+  const provider = meta.data?.oidc_provider;
+  const [external, setExternal] = useState(false);
+  const setup = useMutation({ mutationFn: startOwnerSetup });
+  const failed = new URLSearchParams(useLocation().search).has("oidc_error");
   if (!token) {
     return (
       <AuthShell
@@ -187,6 +199,7 @@ export function SetupPage() {
         }
       >
         <p className="text-sm text-[var(--ui-fg-faint)]">
+          {failed && <span role="alert">OIDC setup failed. Check your identity and reopen the setup link. </span>}
           Open the setup link in the server logs. Restart the server to print a new one. The account you create there becomes the owner.
         </p>
       </AuthShell>
@@ -202,7 +215,28 @@ export function SetupPage() {
         </>
       }
     >
-      <SetupForm token={token} />
+      <fieldset className="mb-5 space-y-2 text-sm">
+        <legend className="sr-only">Owner sign-in method</legend>
+        <label className="flex items-center gap-2">
+          <input type="radio" name="owner" checked={!external} onChange={() => setExternal(false)} />
+          Local account
+        </label>
+        <label className="flex items-center gap-2">
+          <input type="radio" name="owner" disabled={!provider} checked={external} onChange={() => setExternal(true)} aria-describedby="oidc-hint" />
+          OIDC identity
+        </label>
+        <p id="oidc-hint" className="text-xs text-[var(--ui-fg-faint)]">
+          {ownerSetupHint(meta.data)}
+        </p>
+      </fieldset>
+      {external && provider ? (
+        <>
+          <ErrorText error={setup.error} />
+          <Button className="w-full" variant="primary" disabled={setup.isPending} onClick={() => setup.mutate(token)}>
+            Continue with {provider}
+          </Button>
+        </>
+      ) : <SetupForm token={token} />}
     </AuthShell>
   );
 }
@@ -318,7 +352,8 @@ function LoginForm() {
   const navigate = useNavigate();
   const location = useLocation();
   const client = useQueryClient();
-  const demo = useQuery({ queryKey: ["meta"], queryFn: () => api<Meta>("/api/meta") }).data?.demo;
+  const meta = useQuery({ queryKey: ["meta"], queryFn: () => api<Meta>("/api/meta") });
+  const demo = meta.data?.demo;
   // Dev servers expose the seeded demo login; it fills the form until the user types.
   const [typedEmail, setEmail] = useState<string | null>(null);
   const [typedPassword, setPassword] = useState<string | null>(null);
@@ -357,7 +392,7 @@ function LoginForm() {
         {mutation.isPending ? <><Spinner />Working…</> : "Sign in"}
       </Button>
       <p className="text-center text-[0.8125rem]">
-        <Link className="auth-text-link" to="/forgot-password">Forgot password?</Link>
+        {!meta.data?.oidc_only && <Link className="auth-text-link" to="/forgot-password">Forgot password?</Link>}
       </p>
     </form>
   );

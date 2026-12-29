@@ -68,3 +68,21 @@ test("sign-in returns only to a path on this origin", () => {
     expect(returnPath(from)).toBe("/");
   }
 });
+
+test("login offers the configured sign-in methods and preserves the return path", async () => {
+  const { loginOptions } = await import("./oidc");
+  const local = {
+    database: "sqlite", public_origin: "", version: "", demo: null,
+    signup_open: false, setup_complete: true,
+  };
+  const mixed = { ...local, oidc_provider: "Pocket ID" };
+  const oidc = { ...mixed, oidc_only: true };
+  expect(loginOptions(local, "/login", "")).toMatchObject({ password: true, provider: undefined });
+  expect(loginOptions(mixed, "/login", "")).toMatchObject({ password: true, provider: "Pocket ID" });
+  expect(loginOptions(oidc, "/login", "?from=%2Fmonitors")).toEqual({
+    password: false, provider: "Pocket ID", failed: false, start: "/api/auth/oidc/start?from=%2Fmonitors",
+  });
+  expect(loginOptions(oidc, "/login/local", "")).toMatchObject({ password: true, provider: undefined });
+  expect(loginOptions(oidc, "/login", "?oidc_error=1")).toMatchObject({ failed: true, provider: "Pocket ID" });
+  expect(loginOptions({ ...oidc, setup_complete: false }, "/login", "").provider).toBeUndefined();
+});

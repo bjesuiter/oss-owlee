@@ -135,6 +135,7 @@ export function App() {
     <Suspense fallback={null}>
     <Routes>
       <Route path="/login" element={<LoginPage />} />
+      <Route path="/login/local" element={<LoginPage />} />
       <Route path="/register" element={<RegisterPage />} />
       <Route path="/register/complete" element={<RegisterCompletePage />} />
       <Route path="/forgot-password" element={<ForgotPasswordPage />} />
