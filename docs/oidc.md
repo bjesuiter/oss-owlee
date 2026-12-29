@@ -1,6 +1,6 @@
 # Dashboard sign-in with OpenID Connect
 
-Owlee supports one confidential OpenID Connect client. The default `OWLEE_AUTH_MODE=local` needs no provider. Use `mixed` to offer both password and provider sign-in during migration. Use `oidc` to redirect operators automatically and reserve password sign-in for the local root account.
+Owlee supports one confidential OpenID Connect client. The default `OWLEE_AUTH_MODE=local` needs no provider. Use `mixed` to offer both password and provider sign-in during migration. Use `oidc` to show only the provider button at `/login` and reserve password sign-in for the local root account at `/login/local`.
 
 ## Set up the installation
 
@@ -21,7 +21,7 @@ OWLEE_OIDC_REQUIRED_GROUP=operators
 OWLEE_OIDC_SESSION_TTL=8h
 ```
 
-The issuer must match discovery exactly. Supply either a secret file or `OWLEE_OIDC_CLIENT_SECRET`. The label defaults to OpenID Connect. The scopes, claim name and session lifetime above are the defaults. For providers without groups, omit the group requirement and use explicit links only. A configured group is checked on every sign-in. Missing or declined group claims deny access.
+The issuer must match discovery exactly. Supply either a secret file or `OWLEE_OIDC_CLIENT_SECRET`. The button reads **Sign in with Pocket ID** in this example and **Sign in with SSO** when `OWLEE_OIDC_PROVIDER_NAME` is unset. The scopes, claim name and session lifetime above are the defaults. For providers without groups, omit the group requirement and use explicit links only. A configured group is checked on every sign-in. Missing or declined group claims deny access.
 
 ## Choose the first owner
 
@@ -43,7 +43,7 @@ For new users set `OWLEE_OIDC_AUTO_CREATE=true` and `OWLEE_OIDC_WORKSPACE_ID` to
 
 ## Sessions and recovery
 
-The browser reads `GET /api/meta` and starts sign-in at `GET /api/auth/oidc/start`. Only the callback consumes the short-lived browser-bound login. Keep query strings out of proxy logs. Owlee retains no provider tokens. Logging out ends the Owlee session and leaves the provider session active.
+The browser reads `GET /api/meta` to display the available sign-in options. Only selecting the provider button starts sign-in at `GET /api/auth/oidc/start`. Only the callback consumes the short-lived browser-bound login. Keep query strings out of proxy logs. Owlee retains no provider tokens. Logging out ends the Owlee session and leaves the provider session active.
 
 A group removal takes effect at the next sign-in. Sessions last at most eight hours by default. To revoke access immediately, disable the account in Owlee and review personal API tokens separately. API tokens, public pages and ingestion routes retain their existing authentication rules. Switching to `oidc` blocks existing non-root password sessions, registration and email recovery. Switching back to `mixed` or `local` can restore still-valid local sessions.
 

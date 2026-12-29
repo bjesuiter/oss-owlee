@@ -43,7 +43,7 @@ func loadOIDC(config *Config) error {
 	}
 	c := &OIDCConfig{
 		Only:          mode == "oidc",
-		Name:          get("PROVIDER_NAME", "OpenID Connect"),
+		Name:          get("PROVIDER_NAME", "SSO"),
 		Issuer:        get("ISSUER", ""),
 		ClientID:      get("CLIENT_ID", ""),
 		Secret:        get("CLIENT_SECRET", ""),

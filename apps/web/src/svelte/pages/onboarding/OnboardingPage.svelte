@@ -21,7 +21,8 @@
     },
   }));
   async function leave() {
-    navigate(await signOut());
+    await signOut();
+    navigate("/login");
   }
   function submit(event: Event) {
     event.preventDefault();

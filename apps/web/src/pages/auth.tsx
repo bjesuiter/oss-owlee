@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { loginOptions, ownerSetupHint, startOwnerSetup } from "@/lib/oidc";
-import { useEffect, type FormEvent, type ReactNode, useState } from "react";
+import { type FormEvent, type ReactNode, useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router";
 import { Logo } from "@/app/Shell";
 import { Button, ErrorText, Field, Input, Skeleton, Spinner } from "@/components/ui";
@@ -20,9 +20,6 @@ export function LoginPage() {
   const meta = useQuery({ queryKey: ["meta"], queryFn: () => api<Meta>("/api/meta") });
   const location = useLocation();
   const login = loginOptions(meta.data, location.pathname, location.search);
-  useEffect(() => {
-    if (login.redirect) window.location.replace(login.start);
-  }, [login.redirect, login.start]);
   const footer = meta.data?.signup_open ? (
     <>
       Need an account? <Link className="auth-text-link" to="/register">Create one</Link>
@@ -39,8 +36,7 @@ export function LoginPage() {
       {meta.isLoading && <Spinner />}
       <ErrorText error={meta.error} />
       {login.failed && <p role="alert">Sign-in failed. Try again or contact your administrator.</p>}
-      {login.signedOut && login.provider && <p>You signed out of Owlee.</p>}
-      {login.provider && <a className="auth-text-link" href={login.start}>Sign in with {login.provider}</a>}
+      {login.provider && <a className="button button-highlighted w-full not-last:mb-4" href={login.start}>Sign in with {login.provider}</a>}
       {login.password && <LoginForm />}
     </AuthShell>
   );

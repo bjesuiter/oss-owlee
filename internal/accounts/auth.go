@@ -21,7 +21,6 @@ const (
 )
 
 type userResponse struct {
-	OIDCEnabled      bool        `json:"oidc_enabled,omitempty"`
 	ExternalPassword bool        `json:"external_password,omitempty"`
 	ID               platform.ID `json:"id"`
 	Email            string      `json:"email"`
@@ -44,7 +43,6 @@ func userResponseOf(ctx context.Context, a *app.App, user *app.User) (userRespon
 	}
 	isRoot := root != nil && *root == user.ID
 	return userResponse{
-		OIDCEnabled:      a.Config.OIDC != nil,
 		ExternalPassword: user.PasswordHash == oidcPassword || a.Config.OIDCOnly() && !isRoot,
 		ID:               user.ID, Email: user.Email, DisplayName: user.DisplayName,
 		Root: isRoot, InstallationAdmin: isRoot || user.InstallationAdmin, Workspaces: workspaces,

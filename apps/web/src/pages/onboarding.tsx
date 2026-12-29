@@ -23,7 +23,8 @@ export function OnboardingPage() {
   if ((me.data?.workspaces.length ?? 0) > 0) return <Navigate to="/" replace />;
 
   async function leave() {
-    navigate(await signOut());
+    await signOut();
+    navigate("/login");
   }
 
   function submit(event: FormEvent) {

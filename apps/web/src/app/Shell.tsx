@@ -290,7 +290,8 @@ export function Shell() {
   }
 
   async function logout() {
-    navigate(await signOut());
+    await signOut();
+    navigate("/login");
   }
 
   const nav = (onNavigate?: () => void) => (

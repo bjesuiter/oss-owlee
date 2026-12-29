@@ -8,7 +8,7 @@ import (
 )
 
 func TestOIDCConfig(t *testing.T) {
-	for _, key := range []string{"AUTO_CREATE", "CLIENT_SECRET", "CLIENT_SECRET_FILE", "ISSUER", "CLIENT_ID", "SESSION_TTL", "SCOPES", "REQUIRED_GROUP", "WORKSPACE_ID"} {
+	for _, key := range []string{"PROVIDER_NAME", "AUTO_CREATE", "CLIENT_SECRET", "CLIENT_SECRET_FILE", "ISSUER", "CLIENT_ID", "SESSION_TTL", "SCOPES", "REQUIRED_GROUP", "WORKSPACE_ID"} {
 		t.Setenv("OWLEE_OIDC_"+key, "")
 	}
 	config := DevelopmentConfig()
@@ -30,7 +30,7 @@ func TestOIDCConfig(t *testing.T) {
 	if err := loadOIDC(&config); err != nil {
 		t.Fatal(err)
 	}
-	if config.OIDC.Secret != "test-secret" || !config.OIDCOnly() || config.OIDC.TTL != 8*time.Hour {
+	if config.OIDC.Name != "SSO" || config.OIDC.Secret != "test-secret" || !config.OIDCOnly() || config.OIDC.TTL != 8*time.Hour {
 		t.Fatal("wrong defaults")
 	}
 	for key, value := range map[string]string{"AUTH_MODE": "unknown", "OIDC_CLIENT_SECRET": "duplicate", "OIDC_AUTO_CREATE": "true", "OIDC_ISSUER": "http://id.example.org", "OIDC_SESSION_TTL": "0s", "OIDC_SCOPES": "profile"} {

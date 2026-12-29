@@ -10,9 +10,6 @@
 
   const meta = createQuery(() => ({ queryKey: ["meta"], queryFn: () => api<Meta>("/api/meta") }));
   const login = $derived(loginOptions(meta.data, route.pathname, route.search));
-  $effect(() => {
-    if (login.redirect) window.location.replace(login.start);
-  });
   const footer = $derived(meta.data?.signup_open ? signupLink : meta.data && !meta.data.setup_complete ? setupHint : null);
 </script>
 
@@ -21,7 +18,6 @@
 <AuthShell title="Sign in" subtitle="Status pages and uptime for the coolLabs stack." {footer}>
   <ErrorText error={meta.error} />
   {#if login.failed}<p role="alert">Sign-in failed. Try again or contact your administrator.</p>{/if}
-  {#if login.signedOut && login.provider}<p>You signed out of Owlee.</p>{/if}
-  {#if login.provider}<a class="auth-text-link" href={login.start}>Sign in with {login.provider}</a>{/if}
+  {#if login.provider}<a class="button button-highlighted w-full not-last:mb-4" href={login.start}>Sign in with {login.provider}</a>{/if}
   {#if login.password}<LoginForm />{/if}
 </AuthShell>

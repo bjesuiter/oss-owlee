@@ -14,7 +14,7 @@ beforeAll(async () => {
   ({ queryClient } = await import("./query-client"));
 });
 
-function respond(status: number, body: string | null, contentType = "application/json") {
+function respond(status: number, body: string, contentType = "application/json") {
   globalThis.fetch = (async () => new Response(body, { status, headers: { "content-type": contentType } })) as unknown as typeof fetch;
 }
 
@@ -69,36 +69,20 @@ test("sign-in returns only to a path on this origin", () => {
   }
 });
 
-test("logout marks the login URL only when an OIDC provider is enabled", async () => {
-  const { signOut } = await import("./api");
-  respond(204, null);
-  for (const [user, target] of [
-    [{}, "/login"],
-    [{ oidc_enabled: true }, "/login?signed_out=1"],
-  ] as const) {
-    queryClient.setQueryData(["me"], user);
-    expect(await signOut()).toBe(target);
-    expect(queryClient.getQueryData(["me"])).toBeUndefined();
-  }
-});
-
-test("OIDC redirects only for a configured, initialized, signed-out dashboard visit", async () => {
+test("login offers the configured sign-in methods and preserves the return path", async () => {
   const { loginOptions } = await import("./oidc");
-  const meta = {
+  const local = {
     database: "sqlite", public_origin: "", version: "", demo: null,
-    signup_open: false, setup_complete: true, oidc_provider: "Pocket ID", oidc_only: true,
+    signup_open: false, setup_complete: true,
   };
-  const login = loginOptions(meta, "/login", "?from=%2Fmonitors");
-  expect(login.redirect).toBe(true);
-  expect(login.password).toBe(false);
-  expect(login.start).toBe("/api/auth/oidc/start?from=%2Fmonitors");
-  for (const search of ["?signed_out=1", "?oidc_error=1"]) {
-    const stopped = loginOptions(meta, "/login", search);
-    expect(stopped.redirect).toBe(false);
-    expect(stopped.provider).toBe("Pocket ID");
-  }
-  expect(loginOptions(meta, "/login/local", "").password).toBe(true);
-  expect(loginOptions(meta, "/login/local", "").redirect).toBe(false);
-  expect(loginOptions({ ...meta, setup_complete: false }, "/login", "").redirect).toBe(false);
-  expect(loginOptions({ ...meta, oidc_only: false }, "/login", "").password).toBe(true);
+  const mixed = { ...local, oidc_provider: "Pocket ID" };
+  const oidc = { ...mixed, oidc_only: true };
+  expect(loginOptions(local, "/login", "")).toMatchObject({ password: true, provider: undefined });
+  expect(loginOptions(mixed, "/login", "")).toMatchObject({ password: true, provider: "Pocket ID" });
+  expect(loginOptions(oidc, "/login", "?from=%2Fmonitors")).toEqual({
+    password: false, provider: "Pocket ID", failed: false, start: "/api/auth/oidc/start?from=%2Fmonitors",
+  });
+  expect(loginOptions(oidc, "/login/local", "")).toMatchObject({ password: true, provider: undefined });
+  expect(loginOptions(oidc, "/login", "?oidc_error=1")).toMatchObject({ failed: true, provider: "Pocket ID" });
+  expect(loginOptions({ ...oidc, setup_complete: false }, "/login", "").provider).toBeUndefined();
 });
