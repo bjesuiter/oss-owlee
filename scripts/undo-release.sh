@@ -41,9 +41,10 @@ main() {
 
 check_repository() {
 	local branch excludes=() file
-	branch="$(git symbolic-ref --quiet --short HEAD)" || die "HEAD is detached, expected main"
+	branch="$(git symbolic-ref --quiet --short HEAD)" || die "HEAD is detached, expected fork-main"
+	[ "$branch" = fork-main ] || die "only undo releases on fork-main"
 	[[ "$(git log -1 --format=%s)" == "chore(release): "* ]] || die "the last commit is not a release commit"
-	tag="v$(git log -1 --format=%s | sed 's/^chore(release): //')"
+	tag="fork-v$(git log -1 --format=%s | sed 's/^chore(release): //')"
 	for file in "${RELEASE_FILES[@]}"; do excludes+=(":(exclude)$file"); done
 	git diff --quiet HEAD~1 HEAD -- . "${excludes[@]}" || die "the last commit changes more than ${RELEASE_FILES[*]}, expected a release commit"
 	[ -z "$(git status --porcelain -- "${RELEASE_FILES[@]}")" ] || die "${RELEASE_FILES[*]} have uncommitted changes, commit or stash them first"

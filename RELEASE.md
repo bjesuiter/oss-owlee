@@ -1,85 +1,85 @@
-# Releases
+# Owlee fork releases
 
-Every release is tagged `v<version>`, such as `v0.1.0`. `const Version` in `internal/platform/version.go` is the
-version, and `scripts/version.sh` prints it. Only `main` releases.
+This fork publishes Linux ARM64 and AMD64 images to
+`seamark.cr/codemonument.com/oss-owlee`. Keep `main` aligned with upstream.
+Use `fork-main` for releases. A branch push runs CI without publishing images.
+The workflow on this branch ignores upstream `v*` tags and contribution tags.
 
-> [!IMPORTANT]
-> A pushed `v*` tag releases its version. `scripts/release.sh` makes the tag; do not push one by hand.
+## Set up publishing
 
-## Create a release
+In GitHub, configure the `seamark` environment to allow only tags matching
+`fork-v*`. Create a dedicated [ATProto app password](https://bsky.app/settings/app-passwords)
+for `codemonument.com` without direct message access. Store it as the environment
+secret `SEAMARK_APP_PASSWORD`. To set or rotate it, run this command and paste
+the app password at the hidden prompt.
 
-1. Describe each change in a change file, see [Change files](#change-files). Check the entries of the next release:
+```sh
+gh secret set SEAMARK_APP_PASSWORD --env seamark --repo bjesuiter/oss-owlee
+```
 
-    ```sh
-    scripts/change.sh --notes
-    ```
+Only the image build and manifest jobs use [Seamark Docker login](https://seamark.dev/install).
+The AMD64 runner generates the SBOM from the local image after its smoke test.
+The GitHub release job downloads this artifact without registry credentials.
+No desktop credential helper is needed on the runners.
 
-2. Write the license texts of the current dependencies, and commit `THIRD_PARTY_LICENSES` when it changed. The image
-   and the release ship it:
+## Prepare a release
 
-    ```sh
-    (cd apps/web && bun install --frozen-lockfile)
-    scripts/third-party-licenses.sh
-    ```
+Use Bash 4 or newer, Git, jq, Bun and the Go version in `go.mod`.
+Review the change files and regenerate third-party notices before releasing.
 
-3. Select the version. The script commits and tags it, then asks to push. The first release takes the version in
-   `internal/platform/version.go` as it is.
+```sh
+git switch fork-main
+git pull --ff-only origin fork-main
+scripts/change.sh --notes
+(cd apps/web && bun install --frozen-lockfile)
+scripts/third-party-licenses.sh
+git diff -- THIRD_PARTY_LICENSES
+```
 
-    ```sh
-    scripts/release.sh
-    ```
+Commit and push any updated notices first. From a clean, synchronized checkout,
+run `scripts/release.sh`. The current upstream version `0.1.0` yields
+`0.1.0-fork.1`, then `0.1.0-fork.2`. When integrating a newer upstream
+release, keep its plain version in both version files and fetch its upstream
+tag before preparing the next fork release. The counter starts again at 1.
+Confirm the proposed version and review the separate push prompt. The
+script updates the changelog, Go version and web package, then creates an
+annotated tag such as `fork-v0.1.0-fork.1`. Confirming pushes the branch and tag
+atomically. Before pushing, `scripts/undo-release.sh` restores the change files
+and removes the local release commit and tag.
 
-4. The tag push runs `.github/workflows/release.yml`. A push to `main` runs it up to the image, tagged `main` and
-   `<short sha>`. Each job starts when the one before it passed:
-    1. `ci` runs the CI tests (`.github/workflows/ci.yml`) and builds the static binaries (`owlee-<arch>-linux`)
-    2. `build` fails when the tag is not `v` plus the version in `internal/platform/version.go`. It pushes the image of
-       each architecture as `<short sha>-<arch>`, starts it on an empty volume with `OWLEE_APP_KEY` and
-       `OWLEE_PUBLIC_ORIGIN`, and waits up to 60 seconds for `200` from `/api/health/ready`
-    3. `merge manifest` tags the multi-arch image `<version>`, `<major>.<minor>` and `latest` (a pre-release gets only
-       `<version>`) and attests its build provenance
-    4. `publish release` creates the GitHub release `v<version>` with the static binaries, `owlee.spdx.json` (the SBOM
-       of the `linux/amd64` image), `LICENSE`, `NOTICE`, `THIRD_PARTY_LICENSES`, `SHA256SUMS` and the version's
-       section of `CHANGELOG.md` as notes. It attests the build provenance of the binaries
-    5. `sync cdn` sets the version in `https://cdn.coollabs.io/owlee/version.json`, see [CDN](#cdn). A pre-release
-       skips it
+## What gets published
 
-    A failed smoke test leaves the public image tags as they were, and the CDN announces a version only after its image
-    and release exist.
+1. The workflow checks the tag against the version and release commit on the
+   first-parent history of `fork-main`. CI tests the code, checks license
+   notices and builds both static binaries.
+2. Each native runner pushes a staging image under a commit and architecture
+   tag and checks the exact digest against `/api/health/ready` with SQLite.
+3. The workflow combines the two tested digests. For `0.1.0-fork.1`, the
+   image tags are `0.1.0-fork.1`, `0.1.0-fork`, `latest` and the short commit ID.
+   GitHub treats numbered fork builds as regular releases even though SemVer
+   sorts them before the corresponding upstream version. GitHub stores the
+   provenance attestations.
+4. The GitHub release includes both binaries, an AMD64 SPDX SBOM, checksums,
+   `LICENSE`, `NOTICE`, `THIRD_PARTY_LICENSES` and the changelog entry.
+   The fork has no Coolify deployment or upstream CDN publishing step.
 
-> [!TIP]
-> To take back the release commit and tag before the push:
->
-> ```sh
-> scripts/undo-release.sh
-> ```
-
-When a release run fails, fix the cause and run the failed jobs again. Do not move a pushed tag.
+Rerun failed jobs on the same tag. Check the registry first because a failed
+run can leave published images. Avoid rerunning an older release after a
+newer one has published, as that can move the aliases backwards.
 
 ## Verify a release
 
-The workflow run that built the binaries and the image signs their build provenance:
+Sign in to Seamark before pulling, even for public images. Replace the example version with the published one.
 
 ```sh
-gh attestation verify owlee-x86_64-linux --repo coollabsio/owlee
-gh attestation verify oci://ghcr.io/coollabsio/owlee:<version> --repo coollabsio/owlee
+image=seamark.cr/codemonument.com/oss-owlee:0.1.0-fork.1
+docker buildx imagetools inspect "$image"
+docker pull --platform linux/arm64 "$image"
+gh attestation verify "oci://$image" --repo bjesuiter/oss-owlee
+gh attestation verify owlee-aarch64-linux --repo bjesuiter/oss-owlee
 ```
 
 ## Change files
 
-Every change that users can see has a file in `.changes/`. [`AGENTS.md`](AGENTS.md#change-files) describes the types
-and the wording.
-
-- `scripts/change.sh` writes a file. It asks for what its flags leave out
-- `scripts/release.sh` preselects the version that the files need, writes them under `## [v<version>] - <date>` in
-  `CHANGELOG.md` and removes them
-- `scripts/undo-release.sh` brings the files back
-
-## CDN
-
-`scripts/sync-cdn.sh <version>` pushes `json/owlee/version.json` to `main` of `coollabsio/coollabs-cdn`, which deploys
-`https://cdn.coollabs.io/owlee/version.json`. It refuses a version older than the one on the CDN, and a pre-release.
-Cloudflare caches the file for up to 10 minutes.
-
-- The release workflow reads `CDN_TOKEN` from the repository secrets: a fine-grained token for `coollabsio/coollabs-cdn`
-  alone, with read and write access to contents
-- To run it by hand, sign in with `gh auth login` and run `gh auth setup-git` first
+Use `scripts/change.sh` for changes visible to users. See
+[AGENTS.md](AGENTS.md#change-files) for types and wording.

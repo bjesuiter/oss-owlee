@@ -1,9 +1,9 @@
 name: ci
 
 on:
-  # release.yml runs these jobs for main and release tags, so a push to main does not run them twice.
+  # The release workflow calls these jobs for fork tags.
   push:
-    branches-ignore: [main]
+    branches: ["**"]
   pull_request:
   # release.yml runs these jobs before it publishes.
   workflow_call:
@@ -34,6 +34,11 @@ jobs:
       # The binary embeds the UI.
       - name: Frontend build
         run: cd apps/web && bun install --frozen-lockfile && bun run build
+      - name: Verify release license notices
+        if: github.ref_type == 'tag' && matrix.arch == 'x86_64'
+        run: |
+          scripts/third-party-licenses.sh
+          git diff --exit-code -- THIRD_PARTY_LICENSES
       - name: Build static binary
         run: |
           CGO_ENABLED=0 go build -trimpath \
@@ -93,7 +98,7 @@ jobs:
         run: go test ./...
 
   # Pull requests and branch pushes run with -short, which skips the tests that
-  # wait out real timeouts. main and release tags (release.yml) run the full
+  # wait out real timeouts. Release tags (release.yml) run the full
   # suite before they publish.
   conformance:
     name: conformance (${{ matrix.database }})
@@ -103,7 +108,7 @@ jobs:
         database: [sqlite, postgres]
     runs-on: ubuntu-24.04
     env:
-      SHORT: ${{ (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/')) && '' || '-short' }}
+      SHORT: ${{ !startsWith(github.ref, 'refs/tags/') && '-short' || '' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
@@ -140,4 +145,4 @@ jobs:
           echo "SENTRY_CLI=$cli" >> "$GITHUB_ENV"
       - name: Conformance
         working-directory: conformance
-        run: OWLEE_BIN="$RUNNER_TEMP/owlee" go test $SHORT ./...
+        run: OWLEE_BIN="$RUNNER_TEMP/owlee" go test ${SHORT:+"$SHORT"} ./...
