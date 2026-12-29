@@ -267,6 +267,7 @@ export type WorkspaceRole = "owner" | "admin" | "member";
 export type UserWorkspace = { id: string; name: string; role: WorkspaceRole };
 
 export type User = {
+  oidc_enabled?: boolean;
   external_password?: boolean;
   id: string;
   email: string;
@@ -307,7 +308,9 @@ const post = <T>(path: string, body: unknown) => api<T>(path, { method: "POST", 
 /** Drops every cached record too, so the next account starts clean. */
 export async function signOut() {
   await api("/api/auth/logout", { method: "POST" });
+  const oidc = queryClient.getQueryData<User>(["me"])?.oidc_enabled;
   queryClient.clear();
+  return oidc ? "/login?signed_out=1" : "/login";
 }
 
 export const requestRegistration = (email: string) => post<Record<string, never>>("/api/auth/register", { email });

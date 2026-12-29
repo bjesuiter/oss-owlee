@@ -91,8 +91,7 @@
     localStorage.setItem("sidebarCollapsed", String(collapsed));
   }
   async function logout() {
-    await signOut();
-    navigate("/login?signed_out=1");
+    navigate(await signOut());
   }
 </script>
 

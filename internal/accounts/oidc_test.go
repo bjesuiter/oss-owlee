@@ -188,12 +188,19 @@ func TestOIDCLocalAccess(t *testing.T) {
 	env := apptest.New(t)
 	install := authSetup(t, env)
 	email := authEmail("linked")
+	if authAt(authMe(t, env, install.root).body, "oidc_enabled") != nil {
+		t.Fatal("unexpected OIDC flag in local mode")
+	}
 	_, session := authRegister(t, env, email)
 	env.App.Config.OIDC = &platform.OIDCConfig{Only: true, Issuer: "https://unavailable.invalid", Name: "Test"}
 	env.App.Limits.LoginIP = app.PerMinute(100, 100)
 	authStatus(t, authMe(t, env, session), 401, "expired local access")
 	authStatus(t, authCall(t, env, "POST", "/api/invitations/"+platform.NewID().String()+"/register", map[string]string{}, ""), 403, "invited registration")
-	authStatus(t, authMe(t, env, install.root), 200, "root stays signed in")
+	rootMe := authMe(t, env, install.root)
+	authStatus(t, rootMe, 200, "root stays signed in")
+	if authAt(rootMe.body, "oidc_enabled") != true {
+		t.Fatal("unexpected OIDC flag in oidc mode")
+	}
 	authStatus(t, authLogin(t, env, "root@coollabs.io", authPassword), 200, "root recovery")
 	authStatus(t, authLogin(t, env, email, authPassword), 401, "local member")
 	for _, path := range []string{"register", "register/complete", "recovery", "recovery/complete"} {
@@ -218,6 +225,9 @@ func TestOIDCLocalAccess(t *testing.T) {
 	}
 	env.App.Config.OIDC.Only = false
 	authStatus(t, authLogin(t, env, email, authPassword), 200, "mixed sign-in")
+	if authAt(authMe(t, env, install.root).body, "oidc_enabled") != true {
+		t.Fatal("unexpected OIDC flag in mixed mode")
+	}
 }
 
 func testOIDCOwner(t *testing.T, env *apptest.Env, email string) {

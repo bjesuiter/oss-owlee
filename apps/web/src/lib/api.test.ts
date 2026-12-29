@@ -14,7 +14,7 @@ beforeAll(async () => {
   ({ queryClient } = await import("./query-client"));
 });
 
-function respond(status: number, body: string, contentType = "application/json") {
+function respond(status: number, body: string | null, contentType = "application/json") {
   globalThis.fetch = (async () => new Response(body, { status, headers: { "content-type": contentType } })) as unknown as typeof fetch;
 }
 
@@ -66,6 +66,19 @@ test("sign-in returns only to a path on this origin", () => {
   for (const from of ["/", "/monitors/42?tab=checks", "/errors?q=a//b"]) expect(returnPath(from)).toBe(from);
   for (const from of [null, "", "monitors", "https://evil.test", "//evil.test", "/\\evil.test", "/\t/evil.test", "/\n\\evil.test"]) {
     expect(returnPath(from)).toBe("/");
+  }
+});
+
+test("logout marks the login URL only when an OIDC provider is enabled", async () => {
+  const { signOut } = await import("./api");
+  respond(204, null);
+  for (const [user, target] of [
+    [{}, "/login"],
+    [{ oidc_enabled: true }, "/login?signed_out=1"],
+  ] as const) {
+    queryClient.setQueryData(["me"], user);
+    expect(await signOut()).toBe(target);
+    expect(queryClient.getQueryData(["me"])).toBeUndefined();
   }
 });
 
