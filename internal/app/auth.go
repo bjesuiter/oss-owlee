@@ -20,11 +20,10 @@ const (
 	// WorkspaceHeader names the workspace of a cookie request.
 	WorkspaceHeader = "X-Owlee-Workspace"
 	// TokenPrefix starts every API token.
-	TokenPrefix             = "owl_"
-	lastUsedThrottleMillis  = 5 * 60 * 1000
-	sessionIdleMillis       = 30 * dayMillis
-	sessionAbsoluteMillis   = 90 * dayMillis
-	sessionCookieMaxAgeSecs = 90 * 86_400
+	TokenPrefix            = "owl_"
+	lastUsedThrottleMillis = 5 * 60 * 1000
+	sessionIdleMillis      = 30 * dayMillis
+	sessionAbsoluteMillis  = 90 * dayMillis
 )
 
 type User struct {
@@ -97,13 +96,15 @@ func (a *App) SessionTokenHash(r *http.Request) string {
 // authenticateSession returns the user of a live session, and slides its idle
 // expiry when the last activity is more than five minutes old. nil for an
 // unknown, revoked, or expired session and for a disabled user.
-func authenticateSession(ctx context.Context, db *platform.Database, tokenHash string, now platform.TimestampMillis) (*User, error) {
+func (a *App) authenticateSession(ctx context.Context, tokenHash string, now platform.TimestampMillis) (*User, error) {
+	db := a.DB
+	var policy sql.NullString
 	var userID string
 	var last, idle, absolute int64
 	var revoked sql.NullInt64
 	err := db.QueryRowContext(ctx,
-		"SELECT user_id, last_activity_at, idle_expires_at, absolute_expires_at, revoked_at "+
-			"FROM sessions WHERE token_hash = $1", tokenHash).Scan(&userID, &last, &idle, &absolute, &revoked)
+		"SELECT user_id, last_activity_at, idle_expires_at, absolute_expires_at, revoked_at, oidc_policy "+
+			"FROM sessions WHERE token_hash = $1", tokenHash).Scan(&userID, &last, &idle, &absolute, &revoked, &policy)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
@@ -112,6 +113,16 @@ func authenticateSession(ctx context.Context, db *platform.Database, tokenHash s
 	}
 	if revoked.Valid || now.Millis() >= idle || now.Millis() >= absolute {
 		return nil, nil
+	}
+	if policy.Valid {
+		if a.Config.OIDC == nil || a.Config.OIDC.Policy() != policy.String {
+			return nil, nil
+		}
+	} else if a.Config.OIDCOnly() {
+		root, err := RootUserID(ctx, db)
+		if err != nil || root == nil || root.String() != userID {
+			return nil, err
+		}
 	}
 	if now.Millis()-last > 5*60*1000 {
 		idleExpires := min(now.Millis()+sessionIdleMillis, absolute)
@@ -138,7 +149,7 @@ func (a *App) RequireUser(r *http.Request) (*User, error) {
 	if tokenHash == "" {
 		return nil, Unauthorized()
 	}
-	user, err := authenticateSession(r.Context(), a.DB, tokenHash, platform.Now())
+	user, err := a.authenticateSession(r.Context(), tokenHash, platform.Now())
 	if err != nil {
 		return nil, err
 	}
@@ -229,10 +240,14 @@ func (a *App) RequireInstallationAdmin(r *http.Request) (*User, error) {
 
 // InsertSession stores a session row. token_hash is HashToken of the cookie value.
 func InsertSession(ctx context.Context, db platform.Querier, id platform.ID, tokenHash string, userID platform.ID, now, idleExpires, absoluteExpires platform.TimestampMillis) error {
+	return insertSession(ctx, db, id, tokenHash, userID, now, idleExpires, absoluteExpires, nil)
+}
+
+func insertSession(ctx context.Context, db platform.Querier, id platform.ID, tokenHash string, userID platform.ID, now, idleExpires, absoluteExpires platform.TimestampMillis, policy *string) error {
 	_, err := db.ExecContext(ctx,
-		"INSERT INTO sessions (id, token_hash, user_id, created_at, last_activity_at, idle_expires_at, absolute_expires_at) "+
-			"VALUES ($1, $2, $3, $4, $4, $5, $6)",
-		id.String(), tokenHash, userID.String(), now.Millis(), idleExpires.Millis(), absoluteExpires.Millis())
+		"INSERT INTO sessions (id, token_hash, user_id, created_at, last_activity_at, idle_expires_at, absolute_expires_at, oidc_policy) "+
+			"VALUES ($1, $2, $3, $4, $4, $5, $6, $7)",
+		id.String(), tokenHash, userID.String(), now.Millis(), idleExpires.Millis(), absoluteExpires.Millis(), policy)
 	if err != nil {
 		return err
 	}
@@ -248,17 +263,26 @@ func touchUser(ctx context.Context, db platform.Querier, userID string, now plat
 
 // IssueSession stores a new session (idle 30 days, absolute 90 days) and sets its cookie.
 func (a *App) IssueSession(w http.ResponseWriter, r *http.Request, user *User, now platform.TimestampMillis) error {
+	return a.issueSession(w, r, user, now, sessionAbsoluteMillis, nil)
+}
+
+func (a *App) IssueOIDCSession(w http.ResponseWriter, r *http.Request, user *User, now platform.TimestampMillis) error {
+	policy := a.Config.OIDC.Policy()
+	return a.issueSession(w, r, user, now, a.Config.OIDC.TTL.Milliseconds(), &policy)
+}
+
+func (a *App) issueSession(w http.ResponseWriter, r *http.Request, user *User, now platform.TimestampMillis, ttl int64, policy *string) error {
 	token := platform.GenerateToken()
-	idle := platform.FromMillis(now.Millis() + sessionIdleMillis)
-	absolute := platform.FromMillis(now.Millis() + sessionAbsoluteMillis)
-	if err := InsertSession(r.Context(), a.DB, platform.NewID(), platform.HashToken(token), user.ID, now, idle, absolute); err != nil {
+	idle := platform.FromMillis(now.Millis() + min(sessionIdleMillis, ttl))
+	absolute := platform.FromMillis(now.Millis() + ttl)
+	if err := insertSession(r.Context(), a.DB, platform.NewID(), platform.HashToken(token), user.ID, now, idle, absolute, policy); err != nil {
 		return err
 	}
 	cookie := a.CookieName() + "=" + token + "; HttpOnly; SameSite=Lax"
 	if a.Config.SecureCookies() {
 		cookie += "; Secure"
 	}
-	cookie += fmt.Sprintf("; Path=/; Max-Age=%d", sessionCookieMaxAgeSecs)
+	cookie += fmt.Sprintf("; Path=/; Max-Age=%d", ttl/1000)
 	w.Header().Add("Set-Cookie", cookie)
 	return nil
 }

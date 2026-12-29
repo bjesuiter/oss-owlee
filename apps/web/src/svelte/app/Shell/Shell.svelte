@@ -92,7 +92,7 @@
   }
   async function logout() {
     await signOut();
-    navigate("/login");
+    navigate("/login?signed_out=1");
   }
 </script>
 

@@ -68,3 +68,24 @@ test("sign-in returns only to a path on this origin", () => {
     expect(returnPath(from)).toBe("/");
   }
 });
+
+test("OIDC redirects only for a configured, initialized, signed-out dashboard visit", async () => {
+  const { loginOptions } = await import("./oidc");
+  const meta = {
+    database: "sqlite", public_origin: "", version: "", demo: null,
+    signup_open: false, setup_complete: true, oidc_provider: "Pocket ID", oidc_only: true,
+  };
+  const login = loginOptions(meta, "/login", "?from=%2Fmonitors");
+  expect(login.redirect).toBe(true);
+  expect(login.password).toBe(false);
+  expect(login.start).toBe("/api/auth/oidc/start?from=%2Fmonitors");
+  for (const search of ["?signed_out=1", "?oidc_error=1"]) {
+    const stopped = loginOptions(meta, "/login", search);
+    expect(stopped.redirect).toBe(false);
+    expect(stopped.provider).toBe("Pocket ID");
+  }
+  expect(loginOptions(meta, "/login/local", "").password).toBe(true);
+  expect(loginOptions(meta, "/login/local", "").redirect).toBe(false);
+  expect(loginOptions({ ...meta, setup_complete: false }, "/login", "").redirect).toBe(false);
+  expect(loginOptions({ ...meta, oidc_only: false }, "/login", "").password).toBe(true);
+});

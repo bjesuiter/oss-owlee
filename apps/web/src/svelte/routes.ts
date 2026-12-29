@@ -10,6 +10,7 @@ const issueInstance = (params: Record<string, string>) => "/errors/" + params.id
 
 export const routes: Route[] = [
   { path: "/login", public: true, load: () => import("./pages/auth/LoginPage.svelte") },
+  { path: "/login/local", public: true, load: () => import("./pages/auth/LoginPage.svelte") },
   { path: "/register", public: true, load: () => import("./pages/auth/RegisterPage.svelte") },
   { path: "/register/complete", public: true, load: () => import("./pages/auth/RegisterCompletePage.svelte") },
   { path: "/forgot-password", public: true, load: () => import("./pages/auth/ForgotPasswordPage.svelte") },

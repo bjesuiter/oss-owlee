@@ -21,9 +21,10 @@ const (
 )
 
 type userResponse struct {
-	ID          platform.ID `json:"id"`
-	Email       string      `json:"email"`
-	DisplayName string      `json:"display_name"`
+	ExternalPassword bool        `json:"external_password,omitempty"`
+	ID               platform.ID `json:"id"`
+	Email            string      `json:"email"`
+	DisplayName      string      `json:"display_name"`
 	// The account created at setup. It cannot be demoted.
 	Root bool `json:"root"`
 	// Root, or an account the root user promoted. Can view the user list.
@@ -42,7 +43,8 @@ func userResponseOf(ctx context.Context, a *app.App, user *app.User) (userRespon
 	}
 	isRoot := root != nil && *root == user.ID
 	return userResponse{
-		ID: user.ID, Email: user.Email, DisplayName: user.DisplayName,
+		ExternalPassword: user.PasswordHash == oidcPassword || a.Config.OIDCOnly() && !isRoot,
+		ID:               user.ID, Email: user.Email, DisplayName: user.DisplayName,
 		Root: isRoot, InstallationAdmin: isRoot || user.InstallationAdmin, Workspaces: workspaces,
 	}, nil
 }
@@ -57,11 +59,13 @@ func writeUser(w http.ResponseWriter, r *http.Request, a *app.App, status int, u
 }
 
 func registerAuth(r *app.Routes, a *app.App) {
+	r.Cookie("GET /auth/oidc/start", oidcRoute(a, false))
+	r.Cookie("GET /auth/oidc/callback", oidcRoute(a, true))
 	r.Cookie("GET /meta", meta(a))
-	r.Cookie("POST /auth/register", register(a))
-	r.Cookie("POST /auth/register/complete", registerComplete(a))
-	r.Cookie("POST /auth/recovery", recovery(a))
-	r.Cookie("POST /auth/recovery/complete", recoveryComplete(a))
+	r.Cookie("POST /auth/register", localOnly(a, register(a)))
+	r.Cookie("POST /auth/register/complete", localOnly(a, registerComplete(a)))
+	r.Cookie("POST /auth/recovery", localOnly(a, recovery(a)))
+	r.Cookie("POST /auth/recovery/complete", localOnly(a, recoveryComplete(a)))
 	r.Cookie("POST /auth/login", login(a))
 	r.Cookie("GET /setup/status", setupStatus(a))
 	r.Cookie("POST /setup/complete", setupCompleteRoute(a))
@@ -71,7 +75,7 @@ func registerAuth(r *app.Routes, a *app.App) {
 	r.Cookie("GET /auth/sessions", listSessionsRoute(a))
 	r.Cookie("DELETE /auth/sessions/{id}", revokeSession(a))
 	r.Product(app.ProductAdmin, "GET /admin/settings", adminSettings(a))
-	r.Product(app.ProductAdmin, "PUT /admin/settings/registration", setRegistration(a))
+	r.Product(app.ProductAdmin, "PUT /admin/settings/registration", localOnly(a, setRegistration(a)))
 	r.Product(app.ProductAdmin, "PUT /admin/settings/quotas", setQuotasRoute(a))
 	r.Product(app.ProductAdmin, "PUT /admin/settings/smtp", saveSMTPRoute(a))
 	r.Product(app.ProductAdmin, "DELETE /admin/settings/smtp", deleteSMTP(a))
@@ -92,24 +96,32 @@ func meta(a *app.App) app.Handler {
 		if err != nil {
 			return err
 		}
+		var provider string
+		if c := a.Config.OIDC; c != nil {
+			provider = c.Name
+		}
 		var demo *demoCredentials
-		if a.Config.Environment == platform.Development && setupComplete {
+		if a.Config.Environment == platform.Development && setupComplete && !a.Config.OIDCOnly() {
 			demo = &demoCredentials{Email: app.DemoEmail, Password: app.DemoPassword}
 		}
 		// The fields are in key order, so the JSON keys are sorted.
 		app.WriteJSON(w, http.StatusOK, struct {
 			Database      string           `json:"database"`
 			Demo          *demoCredentials `json:"demo"`
-			PublicOrigin  string           `json:"public_origin"`
+			OIDCOnly      bool             `json:"oidc_only,omitempty"`
 			SetupComplete bool             `json:"setup_complete"`
 			SignupOpen    bool             `json:"signup_open"`
+			PublicOrigin  string           `json:"public_origin"`
+			OIDCProvider  string           `json:"oidc_provider,omitempty"`
 			Version       string           `json:"version"`
 		}{
+			OIDCProvider:  provider,
+			OIDCOnly:      a.Config.OIDCOnly(),
 			Database:      a.Config.BackendName(),
 			Demo:          demo,
 			PublicOrigin:  a.Config.PublicOrigin,
 			SetupComplete: setupComplete,
-			SignupOpen:    settings.signupOpen(a.Config.SMTP != nil, setupComplete),
+			SignupOpen:    !a.Config.OIDCOnly() && settings.signupOpen(a.Config.SMTP != nil, setupComplete),
 			Version:       platform.Version,
 		})
 		return nil
@@ -270,7 +282,7 @@ func recovery(a *app.App) app.Handler {
 			if err != nil {
 				return err
 			}
-			if user != nil && !user.Disabled {
+			if user != nil && !user.Disabled && user.PasswordHash != oidcPassword {
 				token := platform.GenerateToken()
 				now := platform.Now()
 				if err := insertEmailToken(ctx, a.DB, platform.HashToken(token), purposeRecovery, normalized, &user.ID, now,
@@ -331,7 +343,7 @@ func recoveryComplete(a *app.App) app.Handler {
 		if err != nil {
 			return err
 		}
-		if user == nil || user.Disabled {
+		if user == nil || user.Disabled || user.PasswordHash == oidcPassword {
 			return invalidLink()
 		}
 		if err := revokeUserSessions(ctx, a.DB, user.ID, "", now); err != nil {
@@ -363,6 +375,14 @@ func changePassword(a *app.App) app.Handler {
 		user, err := a.RequireUser(r)
 		if err != nil {
 			return err
+		}
+		if user.PasswordHash == oidcPassword {
+			return app.Forbidden("Password managed by identity provider.")
+		}
+		if a.Config.OIDCOnly() {
+			if err := a.EnsureRoot(ctx, user); err != nil {
+				return err
+			}
 		}
 		accountKey := loginAccountKey(platform.NormalizeEmail(user.Email), app.ClientOf(a.Config, r).LimitKey)
 		if decision := a.Limits.LoginAccount.Check(accountKey); !decision.Allowed {
@@ -578,7 +598,7 @@ func login(a *app.App) app.Handler {
 		// Unknown emails still pay for one hash, so the response time does
 		// not tell which emails have an account.
 		encoded := ""
-		if user != nil {
+		if user != nil && user.PasswordHash != oidcPassword {
 			encoded = user.PasswordHash
 		} else {
 			encoded = dummyHash(ctx, a)
@@ -586,6 +606,15 @@ func login(a *app.App) app.Handler {
 		valid, err := a.VerifyPassword(ctx, body.Password, encoded)
 		if err != nil || !valid || user == nil {
 			return app.InvalidLogin()
+		}
+		if a.Config.OIDCOnly() {
+			root, err := app.RootUserID(ctx, a.DB)
+			if err != nil {
+				return err
+			}
+			if root == nil || *root != user.ID {
+				return app.InvalidLogin()
+			}
 		}
 		if user.Disabled {
 			return app.Forbidden("This account is disabled. Ask an admin to enable it.")

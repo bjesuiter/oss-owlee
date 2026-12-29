@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { type FormEvent, type ReactNode, useState } from "react";
+import { loginOptions } from "@/lib/oidc";
+import { useEffect, type FormEvent, type ReactNode, useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router";
 import { Logo } from "@/app/Shell";
 import { Button, ErrorText, Field, Input, Skeleton, Spinner } from "@/components/ui";
@@ -17,6 +18,11 @@ import {
 
 export function LoginPage() {
   const meta = useQuery({ queryKey: ["meta"], queryFn: () => api<Meta>("/api/meta") });
+  const location = useLocation();
+  const login = loginOptions(meta.data, location.pathname, location.search);
+  useEffect(() => {
+    if (login.redirect) window.location.replace(login.start);
+  }, [login.redirect, login.start]);
   const footer = meta.data?.signup_open ? (
     <>
       Need an account? <Link className="auth-text-link" to="/register">Create one</Link>
@@ -30,7 +36,12 @@ export function LoginPage() {
       subtitle="Status pages and uptime for the coolLabs stack."
       footer={footer}
     >
-      <LoginForm />
+      {meta.isLoading && <Spinner />}
+      <ErrorText error={meta.error} />
+      {login.failed && <p role="alert">Sign-in failed. Try again or contact your administrator.</p>}
+      {login.signedOut && login.provider && <p>You signed out of Owlee.</p>}
+      {login.provider && <a className="auth-text-link" href={login.start}>Sign in with {login.provider}</a>}
+      {login.password && <LoginForm />}
     </AuthShell>
   );
 }
@@ -318,7 +329,8 @@ function LoginForm() {
   const navigate = useNavigate();
   const location = useLocation();
   const client = useQueryClient();
-  const demo = useQuery({ queryKey: ["meta"], queryFn: () => api<Meta>("/api/meta") }).data?.demo;
+  const meta = useQuery({ queryKey: ["meta"], queryFn: () => api<Meta>("/api/meta") });
+  const demo = meta.data?.demo;
   // Dev servers expose the seeded demo login; it fills the form until the user types.
   const [typedEmail, setEmail] = useState<string | null>(null);
   const [typedPassword, setPassword] = useState<string | null>(null);
@@ -357,7 +369,7 @@ function LoginForm() {
         {mutation.isPending ? <><Spinner />Working…</> : "Sign in"}
       </Button>
       <p className="text-center text-[0.8125rem]">
-        <Link className="auth-text-link" to="/forgot-password">Forgot password?</Link>
+        {!meta.data?.oidc_only && <Link className="auth-text-link" to="/forgot-password">Forgot password?</Link>}
       </p>
     </form>
   );

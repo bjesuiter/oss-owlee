@@ -22,7 +22,7 @@
   }));
   async function leave() {
     await signOut();
-    navigate("/login");
+    navigate("/login?signed_out=1");
   }
   function submit(event: Event) {
     event.preventDefault();

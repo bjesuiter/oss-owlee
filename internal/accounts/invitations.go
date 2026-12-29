@@ -39,7 +39,7 @@ func registerInvitations(r *app.Routes, a *app.App) {
 	r.Cookie("GET /invitations/{id}", previewInvitation(a))
 	r.Product(app.ProductMembers, "DELETE /invitations/{id}", revokeInvitation(a))
 	r.Cookie("POST /invitations/{id}/accept", acceptInvitation(a))
-	r.Cookie("POST /invitations/{id}/register", registerInvited(a))
+	r.Cookie("POST /invitations/{id}/register", localOnly(a, registerInvited(a)))
 }
 
 func listInvitations(a *app.App) app.Handler {
@@ -249,7 +249,7 @@ func previewInvitation(a *app.App) app.Handler {
 			Email         string   `json:"email"`
 			Role          app.Role `json:"role"`
 			WorkspaceName string   `json:"workspace_name"`
-		}{accountExists, canRegister, email, parsed, workspaceName})
+		}{accountExists, canRegister && !a.Config.OIDCOnly(), email, parsed, workspaceName})
 		return nil
 	}
 }

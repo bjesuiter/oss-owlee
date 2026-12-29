@@ -267,6 +267,7 @@ export type WorkspaceRole = "owner" | "admin" | "member";
 export type UserWorkspace = { id: string; name: string; role: WorkspaceRole };
 
 export type User = {
+  external_password?: boolean;
   id: string;
   email: string;
   display_name: string;
@@ -732,6 +733,8 @@ export type PublicIncident = Omit<Incident, "project_id" | "page_id" | "monitor_
 export type PublicMaintenance = Omit<Maintenance, "project_id" | "page_id" | "monitor_ids">;
 
 export type Meta = {
+  oidc_only?: boolean;
+  oidc_provider?: string;
   version: string;
   signup_open: boolean;
   setup_complete: boolean;

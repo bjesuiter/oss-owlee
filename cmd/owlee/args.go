@@ -134,6 +134,7 @@ func buildCLI() *command {
 			}},
 			{name: "disable", about: "Block sign-in and end every session. The account's data stays", options: []option{email}},
 			{name: "enable", about: "Allow a disabled account to sign in again", options: []option{email}},
+			{name: "link-oidc", about: "Link an existing user to the configured OIDC issuer", options: []option{email, {long: "subject", value: "SUB", required: true, help: "Exact sub from the identity provider"}}},
 			{name: "set-password", about: "Replace the password and end every session. Works for the root account too", options: []option{email, passwordStdin}},
 		}},
 		{name: "agent", about: "Run checks from this network and report them to a Owlee server. Checks come from a config file, OWLEE_AGENT_CHECK_<n>_<KEY> environment variables, or both", options: []option{
