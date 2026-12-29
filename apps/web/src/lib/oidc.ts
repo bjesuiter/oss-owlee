@@ -1,4 +1,4 @@
-import { returnPath, type Meta } from "./api";
+import { api, returnPath, type Meta } from "./api";
 
 export function loginOptions(meta: Meta | undefined, pathname: string, search: string) {
   const params = new URLSearchParams(search);
@@ -12,4 +12,19 @@ export function loginOptions(meta: Meta | undefined, pathname: string, search: s
     password: !!meta && (local || !meta.oidc_only),
     redirect: !!(provider && meta?.oidc_only && !failed && !signedOut),
   };
+}
+
+export async function startOwnerSetup(token: string) {
+  const { url } = await api<{ url: string }>("/api/setup/oidc", {
+    method: "POST",
+    body: JSON.stringify({ token }),
+  });
+  window.location.assign(url);
+}
+
+export function ownerSetupHint(meta: Meta | undefined) {
+  if (!meta) return "Checking the server configuration…";
+  return meta.oidc_provider
+    ? `The identity you use at ${meta.oidc_provider} will become the owner. A verified email is required.`
+    : "No OIDC provider is configured. Set OWLEE_AUTH_MODE and the OIDC settings on the server, then restart Owlee.";
 }

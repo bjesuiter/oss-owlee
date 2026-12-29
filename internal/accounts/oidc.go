@@ -41,7 +41,8 @@ func oidcReturnPath(path string) string {
 func oidcRoute(a *app.App, callback bool) app.Handler {
 	return func(w http.ResponseWriter, r *http.Request) error {
 		c := a.Config.OIDC
-		if c == nil || r.Method != http.MethodGet {
+		setup := r.Method == http.MethodPost
+		if c == nil || (!setup && r.Method != http.MethodGet) {
 			return app.NotFound()
 		}
 		w.Header().Set("Cache-Control", "no-store")
@@ -56,11 +57,38 @@ func oidcRoute(a *app.App, callback bool) app.Handler {
 		if err != nil {
 			return err
 		}
-		if !ready {
+		var setupHash string
+		if setup {
+			if ready {
+				return app.SetupUnavailable()
+			}
+			var body struct {
+				_     struct{} `body:"OIDCSetupBody"`
+				Token string   `json:"token"`
+			}
+			if err := app.DecodeJSON(r, &body); err != nil {
+				return err
+			}
+			valid, err := setupTokenValid(ctx, a.DB, body.Token, platform.Now())
+			if err != nil {
+				return err
+			}
+			if !valid {
+				return app.InvalidSetupToken()
+			}
+			setupHash = platform.HashToken(body.Token)
+		} else if !callback && !ready {
 			return app.SetupUnavailable()
 		}
 		fail := func() error {
-			http.Redirect(w, r, "/login?oidc_error=1", http.StatusSeeOther)
+			if setup {
+				return app.BadRequest("Could not start OpenID Connect. Check the provider configuration.")
+			}
+			target := "/login?oidc_error=1"
+			if !ready || setupHash != "" {
+				target = "/setup?oidc_error=1"
+			}
+			http.Redirect(w, r, target, http.StatusSeeOther)
 			return nil
 		}
 		cookie := &http.Cookie{
@@ -74,10 +102,10 @@ func oidcRoute(a *app.App, callback bool) app.Handler {
 			if err != nil || q.Get("code") == "" || q.Get("state") == "" || q.Has("error") {
 				return fail()
 			}
-			verifier = browser.Value
+			verifier, setupHash, _ = strings.Cut(browser.Value, ".")
 			// Consume atomically, even when two callbacks arrive on different servers.
 			err = a.DB.QueryRowContext(ctx, "DELETE FROM oidc_logins WHERE state_hash=$1 AND browser_hash=$2 AND expires_at>$3 RETURNING nonce,return_path",
-				platform.HashToken(q.Get("state")), platform.HashToken(verifier+c.Policy()), platform.Now().Millis()).Scan(&nonce, &path)
+				platform.HashToken(q.Get("state")), platform.HashToken(browser.Value+c.Policy()), platform.Now().Millis()).Scan(&nonce, &path)
 			if errors.Is(err, sql.ErrNoRows) {
 				return fail()
 			}
@@ -86,6 +114,9 @@ func oidcRoute(a *app.App, callback bool) app.Handler {
 			}
 			cookie.MaxAge = -1
 			http.SetCookie(w, cookie)
+			if (setupHash != "") == ready {
+				return fail()
+			}
 		}
 		provider, err := oidc.NewProvider(ctx, c.Issuer)
 		if err != nil {
@@ -106,7 +137,13 @@ func oidcRoute(a *app.App, callback bool) app.Handler {
 		if !callback {
 			state := platform.GenerateToken()
 			nonce = platform.GenerateToken()
-			cookie.Value = oauth2.GenerateVerifier()
+			verifier = oauth2.GenerateVerifier()
+			cookie.Value = verifier
+			// Bind the setup proof to the same one-use browser cookie as PKCE.
+			// Only the verifier is sent to the provider.
+			if setup {
+				cookie.Value += "." + setupHash
+			}
 			now := platform.Now().Millis()
 			if _, err := a.DB.ExecContext(ctx, "DELETE FROM oidc_logins WHERE expires_at<=$1", now); err != nil {
 				return err
@@ -116,7 +153,12 @@ func oidcRoute(a *app.App, callback bool) app.Handler {
 				return err
 			}
 			http.SetCookie(w, cookie)
-			http.Redirect(w, r, client.AuthCodeURL(state, oidc.Nonce(nonce), oauth2.S256ChallengeOption(cookie.Value)), http.StatusSeeOther)
+			location := client.AuthCodeURL(state, oidc.Nonce(nonce), oauth2.S256ChallengeOption(verifier))
+			if setup {
+				app.WriteJSON(w, http.StatusOK, map[string]string{"url": location})
+			} else {
+				http.Redirect(w, r, location, http.StatusSeeOther)
+			}
 			return nil
 		}
 		token, err := client.Exchange(ctx, q.Get("code"), oauth2.VerifierOption(verifier))
@@ -144,6 +186,24 @@ func oidcRoute(a *app.App, callback bool) app.Handler {
 				return fail()
 			}
 		}
+		if setupHash != "" {
+			owner, err := oidcAccountFields(claims)
+			if err != nil {
+				return fail()
+			}
+			now := platform.Now()
+			user, session, err := completeSetup(ctx, a.DB, newOwner{
+				tokenHash: setupHash, email: owner.email, normalizedEmail: owner.normalized, displayName: owner.displayName,
+				passwordHash: oidcPassword, oidc: &ownerIdentity{config: c, subject: id.Subject},
+			}, now)
+			if err != nil {
+				return fail()
+			}
+			auditUser(ctx, a, user.ID, "auth.setup_completed", user.ID, now)
+			w.Header().Add("Set-Cookie", sessionCookie(a, session, int64(c.TTL/time.Second)))
+			http.Redirect(w, r, "/", http.StatusSeeOther)
+			return nil
+		}
 		user, err := oidcUser(ctx, a, id, claims)
 		if err != nil || user == nil || user.Disabled {
 			return fail()
@@ -156,6 +216,15 @@ func oidcRoute(a *app.App, callback bool) app.Handler {
 		http.Redirect(w, r, path, http.StatusSeeOther)
 		return nil
 	}
+}
+
+func oidcAccountFields(claims map[string]json.RawMessage) (fields, error) {
+	var email string
+	var verified bool
+	if json.Unmarshal(claims["email_verified"], &verified) != nil || !verified || json.Unmarshal(claims["email"], &email) != nil {
+		return fields{}, errors.New("OIDC requires a verified email")
+	}
+	return accountFields(email, nil)
 }
 
 func oidcUser(ctx context.Context, a *app.App, id *oidc.IDToken, claims map[string]json.RawMessage) (*app.User, error) {
@@ -172,12 +241,7 @@ func oidcUser(ctx context.Context, a *app.App, id *oidc.IDToken, claims map[stri
 	if !errors.Is(err, sql.ErrNoRows) || workspace == nil {
 		return nil, err
 	}
-	var email string
-	var verified bool
-	if json.Unmarshal(claims["email_verified"], &verified) != nil || !verified || json.Unmarshal(claims["email"], &email) != nil {
-		return nil, nil
-	}
-	fields, err := accountFields(email, nil)
+	fields, err := oidcAccountFields(claims)
 	if err != nil {
 		return nil, err
 	}

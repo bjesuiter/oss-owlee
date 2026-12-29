@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { loginOptions } from "@/lib/oidc";
+import { loginOptions, ownerSetupHint, startOwnerSetup } from "@/lib/oidc";
 import { useEffect, type FormEvent, type ReactNode, useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router";
 import { Logo } from "@/app/Shell";
@@ -186,6 +186,11 @@ function MissingLink({ to, label }: { to: string; label: string }) {
 
 export function SetupPage() {
   const token = useConsumedToken();
+  const meta = useQuery({ queryKey: ["meta"], queryFn: () => api<Meta>("/api/meta") });
+  const provider = meta.data?.oidc_provider;
+  const [external, setExternal] = useState(false);
+  const setup = useMutation({ mutationFn: startOwnerSetup });
+  const failed = new URLSearchParams(useLocation().search).has("oidc_error");
   if (!token) {
     return (
       <AuthShell
@@ -198,6 +203,7 @@ export function SetupPage() {
         }
       >
         <p className="text-sm text-[var(--ui-fg-faint)]">
+          {failed && <span role="alert">OIDC setup failed. Check your identity and reopen the setup link. </span>}
           Open the setup link in the server logs. Restart the server to print a new one. The account you create there becomes the owner.
         </p>
       </AuthShell>
@@ -213,7 +219,28 @@ export function SetupPage() {
         </>
       }
     >
-      <SetupForm token={token} />
+      <fieldset className="mb-5 space-y-2 text-sm">
+        <legend className="sr-only">Owner sign-in method</legend>
+        <label className="flex items-center gap-2">
+          <input type="radio" name="owner" checked={!external} onChange={() => setExternal(false)} />
+          Local account
+        </label>
+        <label className="flex items-center gap-2">
+          <input type="radio" name="owner" disabled={!provider} checked={external} onChange={() => setExternal(true)} aria-describedby="oidc-hint" />
+          OIDC identity
+        </label>
+        <p id="oidc-hint" className="text-xs text-[var(--ui-fg-faint)]">
+          {ownerSetupHint(meta.data)}
+        </p>
+      </fieldset>
+      {external && provider ? (
+        <>
+          <ErrorText error={setup.error} />
+          <Button className="w-full" variant="primary" disabled={setup.isPending} onClick={() => setup.mutate(token)}>
+            Continue with {provider}
+          </Button>
+        </>
+      ) : <SetupForm token={token} />}
     </AuthShell>
   );
 }

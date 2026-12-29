@@ -82,6 +82,17 @@ func TestOIDC(t *testing.T) {
 		env.App.HTTP.Direct = provider.Client()
 		env.App.Limits.LoginIP = app.PerMinute(100, 100)
 		env.App.Config.OIDC = &platform.OIDCConfig{Only: true, Name: "Test", Issuer: issuer, ClientID: "client", Secret: "test", Scopes: []string{"openid", "email", "groups"}, RequiredGroup: "operators", GroupsClaim: "groups", Workspace: &workspace, TTL: 8 * time.Hour}
+		if env.App.DB.Backend() == platform.SQLite {
+			t.Run("owner setup", func(t *testing.T) {
+				fresh := apptest.New(t)
+				config := *env.App.Config.OIDC
+				config.Workspace = nil
+				fresh.App.Config.OIDC = &config
+				fresh.App.HTTP.Direct = provider.Client()
+				fresh.App.Limits.LoginIP = app.PerMinute(100, 100)
+				testOIDCOwner(t, fresh, email)
+			})
+		}
 		start := func(from, variant string) (string, string) {
 			t.Helper()
 			req, err := http.NewRequest("GET", env.URL+"/api/auth/oidc/start?from="+url.QueryEscape(from), nil)
@@ -207,4 +218,62 @@ func TestOIDCLocalAccess(t *testing.T) {
 	}
 	env.App.Config.OIDC.Only = false
 	authStatus(t, authLogin(t, env, email, authPassword), 200, "mixed sign-in")
+}
+
+func testOIDCOwner(t *testing.T, env *apptest.Env, email string) {
+	ctx := t.Context()
+	token, err := accounts.RotateSetupToken(ctx, env.App.DB, platform.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	begin := func(value string) authHit {
+		return authCall(t, env, "POST", "/api/setup/oidc", map[string]string{"token": value}, "", "Origin", env.App.Config.PublicOrigin)
+	}
+	authStatus(t, begin("invalid"), 401, "setup link required")
+	authStatus(t, authCall(t, env, "GET", "/api/auth/oidc/start", nil, ""), 409, "ordinary login cannot claim setup")
+	callback := func(variant string, rotate bool) authHit {
+		t.Helper()
+		started := begin(token)
+		authStatus(t, started, 200, "start owner setup")
+		if strings.Contains(started.raw, token) || strings.Contains(started.raw, platform.HashToken(token)) {
+			t.Fatal("setup proof leaked to provider")
+		}
+		u, err := url.Parse(authString(t, authAt(started.body, "url")))
+		if err != nil {
+			t.Fatal(err)
+		}
+		q := u.Query()
+		code := q.Get("nonce") + ":" + q.Get("code_challenge") + ":" + variant
+		cookie, _, _ := strings.Cut(started.setCookie[0], ";")
+		if rotate {
+			token, err = accounts.RotateSetupToken(ctx, env.App.DB, platform.Now())
+			if err != nil {
+				t.Fatal(err)
+			}
+		}
+		return authCall(t, env, "GET", "/api/auth/oidc/callback?state="+q.Get("state")+"&code="+code, nil, cookie)
+	}
+	for _, variant := range []string{"unverified", "denied", "rotated"} {
+		hit := callback(variant, variant == "rotated")
+		if hit.cookie != "" || authCount(t, env, "SELECT COUNT(*) FROM users") != 0 {
+			t.Fatal("invalid owner accepted", variant)
+		}
+	}
+	hit := callback("valid", false)
+	authStatus(t, hit, 303, "OIDC owner setup")
+	me := authMe(t, env, hit.cookie)
+	authStatus(t, me, 200, "OIDC root session")
+	authEqual(t, authAt(me.body, "root"), true, "installation root")
+	authEqual(t, authAt(me.body, "workspaces", 0, "role"), "owner", "workspace owner")
+	authEqual(t, authAt(me.body, "email"), email, "provider email")
+	authStatus(t, begin(token), 409, "cannot repeat setup")
+	authStatus(t, authLogin(t, env, email, authPassword), 401, "no local password")
+	root, err := app.UserByEmail(ctx, env.App.DB, email)
+	if err != nil || root == nil {
+		t.Fatal("missing owner")
+	}
+	if err := accounts.ResetPassword(ctx, env.App, root.ID, authPassword, platform.Now()); err != nil {
+		t.Fatal(err)
+	}
+	authStatus(t, authLogin(t, env, email, authPassword), 200, "local access after CLI recovery")
 }

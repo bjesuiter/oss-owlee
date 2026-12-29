@@ -23,8 +23,14 @@ var (
 	errSetupEmailTaken   = errors.New("an account with that email already exists")
 )
 
+type ownerIdentity struct {
+	config  *platform.OIDCConfig
+	subject string
+}
+
 type newOwner struct {
-	token           string
+	tokenHash       string
+	oidc            *ownerIdentity
 	email           string
 	normalizedEmail string
 	displayName     string
@@ -138,7 +144,7 @@ func completeSetup(ctx context.Context, db *platform.Database, owner newOwner, n
 	if initialized != 0 {
 		return nil, "", errSetupComplete
 	}
-	valid, err := setupTokenMatches(ctx, tx, platform.HashToken(owner.token), now)
+	valid, err := setupTokenMatches(ctx, tx, owner.tokenHash, now)
 	if err != nil {
 		return nil, "", err
 	}
@@ -164,14 +170,24 @@ func completeSetup(ctx context.Context, db *platform.Database, owner newOwner, n
 	if _, err := createWorkspace(ctx, tx, userID, "My workspace", "Default", now); err != nil {
 		return nil, "", err
 	}
-	idle := platform.FromMillis(timestamp + 30*dayMillis)
-	absolute := platform.FromMillis(timestamp + 90*dayMillis)
+	ttl := int64(90 * dayMillis)
+	var policy *string
+	if identity := owner.oidc; identity != nil {
+		if err := insertIdentity(ctx, tx, userID, identity.config.Issuer, identity.subject); err != nil {
+			return nil, "", err
+		}
+		ttl = identity.config.TTL.Milliseconds()
+		fingerprint := identity.config.Policy()
+		policy = &fingerprint
+	}
+	idle := platform.FromMillis(timestamp + min(30*dayMillis, ttl))
+	absolute := platform.FromMillis(timestamp + ttl)
 	// Inserted directly, not with app.InsertSession: setup leaves the root's
 	// last_active_at unset.
 	if _, err := tx.ExecContext(ctx,
-		"INSERT INTO sessions (id, token_hash, user_id, created_at, last_activity_at, idle_expires_at, absolute_expires_at) "+
-			"VALUES ($1, $2, $3, $4, $4, $5, $6)",
-		platform.NewID().String(), platform.HashToken(sessionToken), userID.String(), timestamp, idle.Millis(), absolute.Millis()); err != nil {
+		"INSERT INTO sessions (id, token_hash, user_id, created_at, last_activity_at, idle_expires_at, absolute_expires_at, oidc_policy) "+
+			"VALUES ($1, $2, $3, $4, $4, $5, $6, $7)",
+		platform.NewID().String(), platform.HashToken(sessionToken), userID.String(), timestamp, idle.Millis(), absolute.Millis(), policy); err != nil {
 		return nil, "", err
 	}
 	updated, err := tx.ExecContext(ctx,

@@ -60,6 +60,7 @@ func writeUser(w http.ResponseWriter, r *http.Request, a *app.App, status int, u
 
 func registerAuth(r *app.Routes, a *app.App) {
 	r.Cookie("GET /auth/oidc/start", oidcRoute(a, false))
+	r.Cookie("POST /setup/oidc", oidcRoute(a, false))
 	r.Cookie("GET /auth/oidc/callback", oidcRoute(a, true))
 	r.Cookie("GET /meta", meta(a))
 	r.Cookie("POST /auth/register", localOnly(a, register(a)))
@@ -536,7 +537,7 @@ func setupCompleteRoute(a *app.App) app.Handler {
 			return passwordField(err)
 		}
 		user, sessionToken, err := completeSetup(ctx, a.DB, newOwner{
-			token: body.Token, email: fields.email, normalizedEmail: fields.normalized,
+			tokenHash: platform.HashToken(body.Token), email: fields.email, normalizedEmail: fields.normalized,
 			displayName: fields.displayName, passwordHash: hash,
 		}, platform.Now())
 		switch {
@@ -550,19 +551,19 @@ func setupCompleteRoute(a *app.App) app.Handler {
 			return err
 		}
 		auditUser(ctx, a, user.ID, "auth.setup_completed", user.ID, now)
-		w.Header().Add("Set-Cookie", sessionCookie(a, sessionToken))
+		w.Header().Add("Set-Cookie", sessionCookie(a, sessionToken, 90*86_400))
 		return writeUser(w, r, a, http.StatusCreated, user)
 	}
 }
 
 // sessionCookie is the cookie IssueSession sets, for a session row that
 // setup inserted in its own transaction.
-func sessionCookie(a *app.App, token string) string {
+func sessionCookie(a *app.App, token string, maxAge int64) string {
 	cookie := a.CookieName() + "=" + token + "; HttpOnly; SameSite=Lax"
 	if a.Config.SecureCookies() {
 		cookie += "; Secure"
 	}
-	return cookie + fmt.Sprintf("; Path=/; Max-Age=%d", 90*86_400)
+	return cookie + fmt.Sprintf("; Path=/; Max-Age=%d", maxAge)
 }
 
 func login(a *app.App) app.Handler {
